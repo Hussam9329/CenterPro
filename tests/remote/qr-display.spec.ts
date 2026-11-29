@@ -227,6 +227,28 @@ test('expired QR is hidden while renewal is pending and returns only after a fre
   await expect(qrImage(page)).toBeVisible();
 });
 
+test('display pauses the QR after 90 idle minutes and fetches a fresh one on the next touch', async ({ page }) => {
+  await page.clock.install();
+  let issued = 0;
+  await transport(page, openSnapshot, async (route, path) => {
+    expect(path).toBe('/api/qr');
+    await issueQr(page, route, `idle-token-${++issued}`);
+  });
+  await page.goto('/attendance-display');
+  await expect(qrImage(page)).toBeVisible();
+  await page.clock.fastForward(91 * 60_000);
+  await expect(page.getByText('توقف الرمز بعد ساعة ونصف من دون استخدام', { exact: false })).toBeVisible();
+  await expect(qrImage(page)).toHaveCount(0);
+  const pausedAt = issued;
+  await page.clock.fastForward(10 * 60_000);
+  expect(issued).toBe(pausedAt);
+  await page.mouse.move(40, 40);
+  await page.mouse.move(80, 80);
+  await expect.poll(() => issued).toBe(pausedAt + 1);
+  await expect(qrImage(page)).toBeVisible();
+  await expect(page.getByText('يتجدد الرمز خلال', { exact: false })).toBeVisible();
+});
+
 test('display logout remains usable after a failed request and waits for successful server logout', async ({ page }) => {
   let current = snapshot();
   let count = 0;

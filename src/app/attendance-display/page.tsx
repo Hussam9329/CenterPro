@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { ArrowRight, Expand, LogOut, QrCode, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CirclePause, Expand, LogOut, QrCode, ShieldCheck } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useDemo } from '@/components/demo-provider';
 import { useRouter } from 'next/navigation';
@@ -20,7 +20,7 @@ export default function AttendanceDisplay() {
   const [fullscreenError, setFullscreenError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
   const day = getOpenWorkday(data.workdays);
-  const { clock, qr, qrError, remaining, payload } = useAttendanceQr({ interval, day, backend, ready, session });
+  const { clock, qr, qrError, paused, remaining, payload } = useAttendanceQr({ interval, day, backend, ready, session });
   async function fullscreen() {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); else setFullscreenError('لتوسيع العرض على iPad، أضف CenterPro إلى الشاشة الرئيسية وافتحه منها.'); }
     catch { setFullscreenError('تعذر تفعيل ملء الشاشة في هذا المتصفح. يمكنك إضافة التطبيق للشاشة الرئيسية.'); }
@@ -39,7 +39,7 @@ export default function AttendanceDisplay() {
   return <main className={styles.display}>
     <header className={styles.displayHeader}>{qrOnly ? <button className="icon-button" onClick={() => { void exitDisplay(); }} disabled={loggingOut} aria-label="تسجيل الخروج"><LogOut size={18}/></button> : <Link className="button-link" href="/attendance"><ArrowRight size={17} />الحضور</Link>}<Brand /><Button variant="secondary" aria-label="ملء الشاشة" onClick={fullscreen}><Expand size={17} /><span>ملء الشاشة</span></Button></header>
     <div className={styles.displayBody}><Badge tone="brand">{backend === 'neon' ? 'تسجيل الحضور' : 'معاينة الواجهة · حضور تجريبي'}</Badge><h1>تسجيل الحضور</h1><p className={styles.displaySubtitle}>افتح حساب CenterPro من هاتفك، ثم امسح الرمز.</p>
-      {day ? <><div className={styles.displayDetails}><span>{date(day.date)}</span><span>بداية الدوام <b dir="ltr">{time(day.startTime)}</b></span></div><div className={styles.qrFrame}>{(backend === 'neon' ? qr && qr.workdayId === day.id && remaining > 0 : clock.issuedAt) ? <QRCodeSVG value={payload} size={360} level="M" marginSize={3} title={backend === 'neon' ? 'رمز تسجيل الحضور' : 'رمز تسجيل حضور تجريبي'} /> : <div className={styles.qrLoading}><QrCode size={72} /><span>{backend === 'neon' ? 'جارٍ تجهيز رمز الحضور' : 'جارٍ تجهيز الرمز التجريبي'}</span></div>}</div><div className={styles.refreshIndicator}><span>يتجدد الرمز خلال <b>{remaining}</b> ثانية</span><progress aria-label="الوقت المتبقي للرمز" max={interval} value={remaining} /></div><div className={styles.displayNote}><ShieldCheck size={18} /><span>{backend === 'neon' ? 'رمز مؤقت يتجدد تلقائياً. يسجّل كل موظف حضوره من حسابه.' : 'رمز معاينة يتجدد تلقائياً. لا يسجل حضوراً حقيقياً.'}</span></div></> : <div className={styles.noWorkday}>{qrOnly
+      {day ? <><div className={styles.displayDetails}><span>{date(day.date)}</span><span>بداية الدوام <b dir="ltr">{time(day.startTime)}</b></span></div><div className={styles.qrFrame}>{paused ? <div role="status" className={styles.qrLoading}><CirclePause size={72} /><span>توقف الرمز بعد ساعة ونصف من دون استخدام. المس الشاشة أو حرّك المؤشر لعرض رمز جديد.</span></div> : (backend === 'neon' ? qr && qr.workdayId === day.id && remaining > 0 : clock.issuedAt) ? <QRCodeSVG value={payload} size={360} level="M" marginSize={3} title={backend === 'neon' ? 'رمز تسجيل الحضور' : 'رمز تسجيل حضور تجريبي'} /> : <div className={styles.qrLoading}><QrCode size={72} /><span>{backend === 'neon' ? 'جارٍ تجهيز رمز الحضور' : 'جارٍ تجهيز الرمز التجريبي'}</span></div>}</div>{!paused && <div className={styles.refreshIndicator}><span>يتجدد الرمز خلال <b>{remaining}</b> ثانية</span><progress aria-label="الوقت المتبقي للرمز" max={interval} value={remaining} /></div>}<div className={styles.displayNote}><ShieldCheck size={18} /><span>{backend === 'neon' ? 'رمز مؤقت يتجدد تلقائياً. يسجّل كل موظف حضوره من حسابه.' : 'رمز معاينة يتجدد تلقائياً. لا يسجل حضوراً حقيقياً.'}</span></div></> : <div className={styles.noWorkday}>{qrOnly
         ? <EmptyState title="لا يوجد يوم حضور مفتوح حالياً." />
         : <EmptyState title="لا يوجد يوم حضور مفتوح حالياً." description="افتح يوم حضور من قسم الحضور لعرض الرمز." action={<Link className="button-link" href="/attendance">الحضور</Link>} />}
       </div>}
