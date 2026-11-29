@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteSnapshot, RemoteUnchanged } from '@/lib/server-contract';
+import { pollWhilePresent } from '@/lib/user-activity';
 import type { RemoteDrafts } from './remote-drafts';
 import { remoteRequest } from './remote-request';
 import { sameAccount, serverSnapshot } from './snapshot';
@@ -55,19 +56,16 @@ export function useRemoteSnapshot(drafts: RemoteDrafts) {
   const refresh = useCallback(() => refreshState(), [refreshState]);
 
   useEffect(() => {
-    let active = true;
-    const load = () => { if (active && !changing.current && document.visibilityState !== 'hidden') void refreshState(true).catch(() => {}); };
-    load();
-    const timer = window.setInterval(load, 60_000);
+    // Stops while the person is away (tab hidden or 15 minutes untouched) and checks once on return.
+    const stopPolling = pollWhilePresent(() => {
+      if (changing.current) return false;
+      void refreshState(true).catch(() => {});
+      return true;
+    }, 60_000);
     document.addEventListener('input', drafts.markEdited);
     document.addEventListener('change', drafts.markEdited);
-    window.addEventListener('focus', load);
-    document.addEventListener('visibilitychange', load);
     return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', load);
-      document.removeEventListener('visibilitychange', load);
+      stopPolling();
       document.removeEventListener('input', drafts.markEdited);
       document.removeEventListener('change', drafts.markEdited);
     };
