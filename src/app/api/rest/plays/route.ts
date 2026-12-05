@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GAME_IDS } from '@/lib/rest/games';
-import { withState } from '@/server/auth';
+import { withLockedPartialState } from '@/server/auth';
 import { apiRoute, jsonResponse, readJson } from '@/server/http';
 import { recordPlay } from '@/server/rest';
 
@@ -13,6 +13,6 @@ const schema = z.strictObject({
 export async function POST(request: Request) {
   return apiRoute(async () => {
     const input = await readJson(request, schema, 2048);
-    return jsonResponse(await withState(request, context => recordPlay(context, input)));
+    return jsonResponse(await withLockedPartialState(request, [], context => recordPlay(context, input)));
   });
 }
