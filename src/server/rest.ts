@@ -1,25 +1,25 @@
 import { and, count, eq, gte, inArray, max, sql } from 'drizzle-orm';
 import { GAMES, type GameId } from '@/lib/rest/games';
 import { PLAYS_PER_MINUTE_LIMIT, playProblem, restStats, type NewPlay, type PlayRecord, type RestOverview, type RestStats } from '@/lib/rest/plays';
-import { baghdadDate, requireIdentity, type StateContext } from './auth/state';
+import { baghdadDate, requireIdentity, type ReadContext } from './auth/state';
 import { gamePlays } from './db/schema';
 import { ApiError } from './http';
 
 const RANKED = GAMES.filter(game => game.ranked && game.id !== 'wordle').map(game => game.id);
 
-function names(context: StateContext): Map<string, string> {
+function names(context: ReadContext<never>): Map<string, string> {
   return new Map(context.data.employees.map(employee => [employee.id, employee.name]));
 }
 
 /** Every signed-in account may open the Rest area; the attendance display account may not. */
-function restAccount(context: StateContext) {
+function restAccount(context: ReadContext<never>) {
   const actor = requireIdentity(context).actor;
   if (actor.role === 'QR_DISPLAY') throw new ApiError(403, 'قسم الاستراحة غير متاح لحساب شاشة الحضور.');
   return actor;
 }
 
 /** Plays are stored per employee record, so only employee-linked accounts (any role) are recorded. */
-function playingEmployee(context: StateContext): string {
+function playingEmployee(context: ReadContext<never>): string {
   const actor = restAccount(context);
   const employee = actor.employeeId ? context.data.employees.find(item => item.id === actor.employeeId) : undefined;
   if (!employee?.active) throw new ApiError(403, 'نتائج حساب مدير النظام لا تُحفظ لأنه غير مرتبط بموظف.');
@@ -31,7 +31,7 @@ const toRecord = (row: typeof gamePlays.$inferSelect): PlayRecord => ({
   durationMs: row.durationMs, score: row.score, outcome: row.outcome as PlayRecord['outcome'], playDate: row.playDate,
 });
 
-export async function recordPlay(context: StateContext, input: NewPlay): Promise<{ id: string }> {
+export async function recordPlay(context: ReadContext<never>, input: NewPlay): Promise<{ id: string }> {
   const employeeId = playingEmployee(context);
   const problem = playProblem(input, context.now);
   if (problem) throw new ApiError(400, problem);
@@ -48,7 +48,7 @@ export async function recordPlay(context: StateContext, input: NewPlay): Promise
   return { id: input.id };
 }
 
-export async function restOverview(context: StateContext): Promise<RestOverview> {
+export async function restOverview(context: ReadContext<never>): Promise<RestOverview> {
   // The system owner account has no employee record: it sees the boards but has no own results.
   const employeeId = restAccount(context).employeeId ?? null;
   const today = baghdadDate(context.now);
@@ -72,7 +72,7 @@ export async function restOverview(context: StateContext): Promise<RestOverview>
 }
 
 /** Owner-only: who played what, when and for how long. `days` = null means all time. */
-export async function restStatistics(context: StateContext, days: number | null): Promise<RestStats> {
+export async function restStatistics(context: ReadContext<never>, days: number | null): Promise<RestStats> {
   const actor = requireIdentity(context).actor;
   if (actor.role !== 'SUPER_ADMIN') throw new ApiError(403, 'إحصائيات الاستراحة متاحة للمدير العام فقط.');
   const since = days ? new Date(context.now.getTime() - days * 86_400_000) : null;

@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
-import { requireIdentity, withState } from '@/server/auth';
+import { createInitialData } from '@/lib/mock-data';
+import type { DemoData } from '@/lib/types';
+import { requireIdentity, withReadState } from '@/server/auth';
+import { loadCollections } from '@/server/db/repository';
 import { ApiError, apiRoute } from '@/server/http';
 import { projectData } from '@/server/projection';
 import { photoHashes, readPhoto } from '@/server/photos';
@@ -10,11 +13,18 @@ export async function GET(request: Request, context: { params: Promise<{ hash: s
   return apiRoute(async () => {
     const { hash } = await context.params;
     if (!/^[a-f0-9]{64}$/.test(hash)) throw new ApiError(404, 'الصورة غير موجودة.');
-    await withState(request, async state => {
+    await withReadState(request, ['departments'], async state => {
       const identity = requireIdentity(state);
       // A guessed content hash is not access. Apply exactly the same record
-      // projection as /api/state before allowing this binary resource.
-      if (!photoHashes(projectData(state.data, identity.actor)).has(hash)) throw new ApiError(404, 'الصورة غير موجودة.');
+      // projection as /api/state before allowing this binary resource. Photo
+      // slots live on employees (visible by employees, departments and the
+      // account's permissions) and on archived months, so only those are read:
+      // a page of avatars no longer reads the whole document once per photo.
+      const base: DemoData = { ...createInitialData(), ...state.data };
+      if (photoHashes(projectData(base, identity.actor)).has(hash)) return;
+      // Former employees' photos appear only inside archived months.
+      const { months } = await loadCollections(state.tx, ['months']);
+      if (!photoHashes(projectData({ ...base, months }, identity.actor)).has(hash)) throw new ApiError(404, 'الصورة غير موجودة.');
     });
     const photo = await readPhoto(hash);
     if (!photo) throw new ApiError(404, 'الصورة غير موجودة.');

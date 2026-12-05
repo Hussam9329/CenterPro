@@ -53,6 +53,23 @@ export async function withReadState<K extends CollectionName, T>(request: Reques
   }, { isolationLevel: 'repeatable read' }));
 }
 
+/** For writes that touch only tables outside the revisioned document (game plays,
+ * to-dos): the state row is still locked, so they serialize exactly like withState,
+ * but only the named collections are read instead of the whole document. */
+export async function withLockedPartialState<K extends CollectionName, T>(request: Request, names: readonly K[], operation: (context: ReadContext<K>) => Promise<T>): Promise<T> {
+  serverSecret();
+  return withDatabase(db => db.transaction(async tx => {
+    const revision = await lockState(tx);
+    const { settings } = await readStateHeader(tx);
+    const collections = await loadCollections(tx, [...new Set<K | 'employees'>(['employees', ...names])]);
+    const data = { ...collections, settings } as ReadContext<K>['data'];
+    const auth = await loadAuthStore(tx);
+    const now = new Date();
+    const identity = await resolveSession(tx, request, data, auth, now);
+    return operation({ tx, data, auth, revision, identity, now });
+  }));
+}
+
 export async function withState<T>(request: Request, operation: (context: StateContext) => Promise<T>): Promise<T> {
   serverSecret();
   return withDatabase(db => db.transaction(async tx => {

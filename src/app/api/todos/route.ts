@@ -1,5 +1,5 @@
 import { todoMutationSchema } from '@/lib/todos';
-import { withReadState, withState } from '@/server/auth';
+import { withLockedPartialState, withReadState } from '@/server/auth';
 import { apiRoute, jsonResponse, readJson } from '@/server/http';
 import { deleteTodos, listTodos, saveTodo } from '@/server/todos';
 
@@ -13,6 +13,6 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   return apiRoute(async () => {
     const input = await readJson(request, todoMutationSchema, 64 * 1024);
-    return jsonResponse(await withState<unknown>(request, context => input.action === 'save' ? saveTodo(context, input.todo) : deleteTodos(context, input.ids)));
+    return jsonResponse(await withLockedPartialState<never, unknown>(request, [], context => input.action === 'save' ? saveTodo(context, input.todo) : deleteTodos(context, input.ids)));
   });
 }
