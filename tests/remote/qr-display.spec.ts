@@ -25,7 +25,7 @@ async function transport(page: Page, read: () => RemoteSnapshot, request?: (rout
 }
 async function issueQr(page: Page, route: Route, token: string) {
   const serverTime = await page.evaluate(() => Date.now());
-  await route.fulfill({ json: { token, workdayId: day.id, serverTime, expiresAt: serverTime + 45_000 } });
+  await route.fulfill({ json: { code: token, workdayId: day.id, serverTime, expiresAt: serverTime + 45_000 } });
 }
 const qrImage = (page: Page) => page.locator('svg').filter({ has: page.locator('title', { hasText: 'رمز تسجيل الحضور' }) });
 
@@ -209,21 +209,29 @@ test('display follows open and closed workdays, rotates QR, and removes access a
   await expect(page.getByRole('button', { name: 'تسجيل الخروج', exact: true })).toHaveCount(0);
 });
 
-test('expired QR is hidden while renewal is pending and returns only after a fresh server token', async ({ page }) => {
+test('a QR past its accepted time is hidden while renewal is pending and returns only with a fresh server code', async ({ page }) => {
   await page.clock.install();
   let issued = 0;
+  let online = true;
   let pending: Route | undefined;
   await transport(page, openSnapshot, async (route, path) => {
     expect(path).toBe('/api/qr');
-    if (++issued === 1) await issueQr(page, route, 'initial-token');
+    issued += 1;
+    if (online) await issueQr(page, route, `display-code-${issued}`);
     else pending = route;
   });
   await page.goto('/attendance-display');
   await expect(qrImage(page)).toBeVisible();
+  online = false;
   await page.clock.fastForward(46_001);
+  // A short drop: the server still accepts this code, so the display keeps working.
+  await expect(qrImage(page)).toBeVisible();
+  await page.clock.fastForward(10_000);
   await expect.poll(() => Boolean(pending)).toBe(true);
   await expect(qrImage(page)).toHaveCount(0);
-  await issueQr(page, pending!, 'renewed-token');
+  // The unanswered request times out and the display retries by itself.
+  online = true;
+  await page.clock.fastForward(12_000);
   await expect(qrImage(page)).toBeVisible();
 });
 

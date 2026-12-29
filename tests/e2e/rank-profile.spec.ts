@@ -72,7 +72,7 @@ async function expectLoadedRank(container: Locator, level: 1 | 2) {
 
 test.use({ viewport: { width: 1366, height: 900 } });
 
-test('admin profile rank includes live scores while the corrector rank and place use published exams only', async ({ page }) => {
+test('admin profile rank includes live scores while the corrector sees no rank or place before the drive is archived', async ({ page }) => {
   await seedPopulatedPreview(page, rankScenario());
   await enterAccount(page);
   await gotoPreview(page, `/employees/${correctorId}`);
@@ -90,14 +90,9 @@ test('admin profile rank includes live scores while the corrector rank and place
 
   await enterAccount(page, correctorId);
   const home = page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true });
-  await expect(home.getByText('250 pts', { exact: true })).toBeVisible();
-  await expectLoadedRank(home, 1);
-  await expect(home.getByText('Bronze 1', { exact: true })).toHaveCount(1);
-  await expect(home.getByText('انت موظف مو عادي !', { exact: true })).toHaveCount(0);
-  await expect(home.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
-  await expect(metric(home, 'الترتيب')).toHaveText('#2');
-  await expect(metric(home, 'الامتحانات')).toHaveText('1');
-  await expect(home).not.toContainText('850 pts');
+  await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
+  await expect(home).toHaveCount(0);
+  await expect(page.getByRole('main')).not.toContainText('250 pts');
   await gotoPreview(page, `/employees/${correctorId}`);
   await expect(page).toHaveURL(/\/employee$/);
   await expect(profileRank(page)).toHaveCount(0);
@@ -209,10 +204,8 @@ for (const [width, height, theme] of [[360, 800, 'light'], [768, 1024, 'dark']] 
     await fits(department);
 
     await enterAccount(page, correctorId);
-    const home = page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true });
-    await fits(home);
-    await expectLoadedRank(home, 1);
-    await expect(home.getByText('Bronze 1', { exact: true })).toHaveCount(1);
-    await expect(home.getByText('انت موظف مو عادي !', { exact: true })).toHaveCount(0);
+    // The drive is still open, so the corrector's season card explains itself instead of ranking.
+    await fits(page.locator('section.card').filter({ hasText: 'نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف' }));
+    await expect(page.locator('main [data-rank-tier]')).toHaveCount(0);
   });
 }

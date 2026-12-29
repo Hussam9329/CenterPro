@@ -103,7 +103,7 @@ async function closeExamAsAdmin(page: Page, examId: string) {
 test.describe('Evaluation seasons, publishing and roles', () => {
   test.use({ viewport: { width: 1366, height: 900 } });
 
-  test('open exam stays private to corrector until admin closes it, then season totals publish', async ({ page }) => {
+  test('open exam stays private to corrector until admin closes it, then sees only their own drive until it is archived', async ({ page }) => {
     test.setTimeout(120_000);
     await loadExplicitTestData(page);
     await openSeasonAndCycle(page);
@@ -116,16 +116,13 @@ test.describe('Evaluation seasons, publishing and roles', () => {
 
     await enterAccount(page, correctorId);
     const homeSeason = page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true });
-    await expect(homeSeason).toContainText('0 pts');
-    await expect(homeSeason.getByRole('heading', { name: 'Bronze 1', exact: true })).toBeVisible();
-    await expect(homeSeason.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
+    await expect(homeSeason).toHaveCount(0);
     await gotoPreview(page, '/employee/evaluation');
     await expect(card(page, 'تفاصيل الامتحانات')).toContainText('قيد التدقيق');
     await expect(card(page, 'تفاصيل الامتحانات')).not.toContainText(/513 ورقة|2 تصحيح|1 سلوك|500 نقطة/);
-    await expect(card(page, 'Leaderboard الامتحان')).toContainText('قيد التدقيق');
-    await expect(card(page, 'Leaderboard الامتحان').getByRole('table')).toHaveCount(0);
-    await expect(row(card(page, 'Leaderboard الـ Drive')).getByRole('cell').nth(7)).toHaveText('0');
-    await expect(row(card(page, 'Leaderboard الموسم')).getByRole('cell').nth(3)).toHaveText('0');
+    await expect(page.getByText('ترتيب الدرايف يطلع بعد ما ينسد', { exact: true })).toBeVisible();
+    await expect(page.getByRole('table')).toHaveCount(0);
     await expect(page.getByText('500 pts', { exact: true })).toHaveCount(0);
     await expect(page.getByText('التقييم النهائي', { exact: true }).locator('..').locator('strong')).toHaveText('0');
     await expect(page.getByRole('main').locator('input, textarea')).toHaveCount(0);
@@ -133,16 +130,13 @@ test.describe('Evaluation seasons, publishing and roles', () => {
 
     await closeExamAsAdmin(page, exam.id);
     await enterAccount(page, correctorId);
-    await expect(homeSeason).toContainText('500 pts');
-    await expect(homeSeason.getByRole('heading', { name: 'Bronze 2', exact: true })).toBeVisible();
-    await expect(homeSeason.getByText('متوسط اليوم', { exact: true }).locator('..').locator('strong')).toHaveText('32.1 ورقة/يوم');
-    await expect(homeSeason.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'متبقي 500 نقطة');
+    await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
     await gotoPreview(page, '/employee/evaluation');
     await expect(card(page, 'تفاصيل الامتحانات')).toContainText('513 ورقة · 2 تصحيح · 1 سلوك · 500 نقطة');
-    await expect(page.getByText('500 pts', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('التقييم النهائي', { exact: true }).locator('..').locator('strong')).toHaveText('500');
-    await expect(row(card(page, 'Leaderboard الامتحان')).getByRole('cell').nth(6)).toHaveText('99.42 / 100');
-    await expect(page.getByText('أيام الحضور', { exact: true }).first().locator('..').locator('strong')).toHaveText('16');
+    await expect(page.getByText('معدل الدقة', { exact: true })).toBeVisible();
+    await expect(page.getByText('الترتيب', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('table')).toHaveCount(0);
 
     await enterAccount(page, auditorId);
     await gotoPreview(page, '/employee/audit');
@@ -153,8 +147,7 @@ test.describe('Evaluation seasons, publishing and roles', () => {
     await gotoPreview(page, `/evaluations/${exam.id}`);
     await page.getByRole('button', { name: 'إعادة الفتح', exact: true }).click();
     await enterAccount(page, correctorId);
-    await expect(homeSeason).toContainText('0 pts');
-    await expect(homeSeason.getByRole('heading', { name: 'Bronze 1', exact: true })).toBeVisible();
+    await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
     await gotoPreview(page, '/employee/evaluation');
     await expect(card(page, 'تفاصيل الامتحانات')).not.toContainText('500 نقطة');
     await expect(page.getByText('التقييم النهائي', { exact: true }).locator('..').locator('strong')).toHaveText('0');
@@ -197,7 +190,10 @@ test.describe('Evaluation seasons, publishing and roles', () => {
     await closeExamAsAdmin(page, secondExam.id);
     await enterAccount(page, correctorId);
     await gotoPreview(page, '/employee/evaluation');
-    await expect(page.getByText('107 pts', { exact: true }).first()).toBeVisible();
+    // Closing the exam publishes the corrector's own result, never the season total of an open drive.
+    await expect(page.getByText('التقييم النهائي', { exact: true }).locator('..').locator('strong')).toHaveText('20');
+    await expect(page.getByText('87 pts', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('107 pts', { exact: true })).toHaveCount(0);
 
     await enterAccount(page);
     await openManagement(page, 'cycles');
@@ -221,7 +217,7 @@ test.describe('Evaluation seasons, publishing and roles', () => {
     expect((await readPreviewData(page)).evaluationSeasons.find(item => item.id === archived.id)).toEqual(archived);
 
     await enterAccount(page, correctorId);
-    await expect(page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true })).toContainText('0 pts');
+    await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
     await gotoPreview(page, '/employee/evaluation');
     await expect(page.getByLabel('اختيار الـ Drive', { exact: true })).toHaveCount(0);
     await expect(page.getByText('لا توجد Drives في هذا الموسم', { exact: true })).toBeVisible();
@@ -266,7 +262,7 @@ test.describe('Evaluation seasons, publishing and roles', () => {
     await enterAccount(page, correctorId);
     await gotoPreview(page, '/employee/evaluation');
     await expect(page.getByLabel('اختيار الموسم', { exact: true })).toHaveValue(currentSeasonId);
-    await expect(page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true })).toContainText('0 pts');
+    await expect(page.getByText('نقاطك ورتبتك بالموسم تطلع بعد ما ينسد أول درايف', { exact: true })).toBeVisible();
     await expect(page.getByLabel('اختيار الـ Drive', { exact: true })).toHaveCount(0);
     await page.getByLabel('اختيار الموسم', { exact: true }).selectOption({ label: 'Drives سابقة بلا موسم' });
     await expect(page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true })).toHaveCount(0);

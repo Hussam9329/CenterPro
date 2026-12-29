@@ -122,6 +122,10 @@
 .employeeSeasonPhrase { position:absolute; inset-inline-start:26px; bottom:11px; color:var(--brand-text,#a51c30); font-size:10px; font-weight:650; }
 .employeeSeasonCard > :global(.button-link) { align-self:start; white-space:nowrap; color:var(--brand-text,#a51c30); }
 
+/* One line standing in for the rankings of a drive that is still open. */
+.driveRankingNote { display:flex; align-items:center; justify-content:center; gap:10px; margin:0; padding:16px 18px; border:1px dashed var(--border,#e9e9ed); border-radius:15px; color:var(--muted,#6b707b); font-size:14px; text-align:center; }
+.driveRankingNote svg { flex-shrink:0; color:var(--brand-text,#a51c30); }
+
 /* Personal evaluation */
 .ownHero { border:1px solid #eadde1; border-radius:13px; padding:22px; background:var(--surface,#fff); display:grid; grid-template-columns:minmax(0,1.2fr) minmax(220px,.55fr); gap:20px; box-shadow:0 5px 18px #22151a06; }
 .ownHero .heroGrid { grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); }

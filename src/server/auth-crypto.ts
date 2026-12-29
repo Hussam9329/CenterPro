@@ -1,5 +1,6 @@
 import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { CHECK_IN_CODE, QR_GRACE_MS, SCAN_TICKET_MS } from '@/lib/attendance-link';
 import { AUTH_PASSWORD_KDF, type StoredCredential } from '@/lib/local-auth';
 import { passwordProblem } from '@/lib/password-policy';
 import type { Workday } from '@/lib/types';
@@ -37,29 +38,65 @@ export function rateLimitKey(kind: 'account' | 'account-day' | 'ip', value: stri
   return `${kind}:${createHmac('sha256', serverSecret()).update(`login:${kind}:${value}`).digest('hex')}`;
 }
 
-export function workdayFingerprint(workday: Workday): string { return createHash('sha256').update(JSON.stringify(workday)).digest('hex'); }
-interface QrPayload { v: 1; workdayId: string; fingerprint: string; issuedAt: number; expiresAt: number; nonce: string }
+/** Identity of the attendance session a code belongs to. Per-employee overrides are left
+ * out on purpose: exempting one person must not kill the QR that everyone else is scanning. */
+export function workdayFingerprint(workday: Workday): string { return createHash('sha256').update(JSON.stringify([workday.id, workday.date, workday.startTime])).digest('hex'); }
 
-export function issueQr(workday: Workday, interval: number, now = Date.now()): { token: string; expiresAt: number; serverTime: number; workdayId: string } {
-  const expiresAt = now + Math.min(60, Math.max(30, interval)) * 1000;
-  const payload: QrPayload = { v: 1, workdayId: workday.id, fingerprint: workdayFingerprint(workday), issuedAt: now, expiresAt, nonce: randomBytes(16).toString('base64url') };
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = createHmac('sha256', serverSecret()).update(`centerpro-qr-v1:${body}`).digest('base64url');
-  return { token: `${body}.${signature}`, expiresAt, serverTime: now, workdayId: workday.id };
+const QR_MAC_BYTES = 12;
+/** Longest display period plus a little clock difference between server instances. */
+const QR_MAX_AHEAD_MS = 65_000;
+function qrMac(expiry: Buffer, workday: Workday): Buffer {
+  return createHmac('sha256', serverSecret()).update('centerpro-qr-v2:').update(expiry).update(workdayFingerprint(workday)).digest().subarray(0, QR_MAC_BYTES);
 }
 
-export function verifyQr(token: string, workday: Workday, now = Date.now()): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 2 || token.length > 2048 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) return false;
-  const [body, signature] = parts;
-  const expected = createHmac('sha256', serverSecret()).update(`centerpro-qr-v1:${body}`).digest();
-  const actual = Buffer.from(signature, 'base64url');
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
-  try {
-    const payload: QrPayload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    return payload.v === 1 && payload.workdayId === workday.id && payload.fingerprint === workdayFingerprint(workday)
-      && Number.isSafeInteger(payload.issuedAt) && Number.isSafeInteger(payload.expiresAt)
-      && payload.issuedAt <= now && payload.expiresAt > now && payload.expiresAt - payload.issuedAt <= 60_000
-      && payload.expiresAt - payload.issuedAt >= 30_000 && typeof payload.nonce === 'string' && /^[A-Za-z0-9_-]{22}$/.test(payload.nonce);
-  } catch { return false; }
+/** The whole code is 16 bytes (22 characters): the second its display period ends plus a
+ * 96-bit MAC. Short enough that the link stays a small, easily scanned QR. */
+export function issueQr(workday: Workday, interval: number, now = Date.now()): { code: string; expiresAt: number; serverTime: number; workdayId: string } {
+  const expirySeconds = Math.floor(now / 1000) + Math.min(60, Math.max(30, Math.floor(interval)));
+  const expiry = Buffer.alloc(4); expiry.writeUInt32BE(expirySeconds);
+  return { code: Buffer.concat([expiry, qrMac(expiry, workday)]).toString('base64url'), expiresAt: expirySeconds * 1000, serverTime: now, workdayId: workday.id };
+}
+
+function decodeQr(code: string): Buffer | null {
+  if (!CHECK_IN_CODE.test(code)) return null;
+  const bytes = Buffer.from(code, 'base64url');
+  // One canonical spelling per code: reject altered padding bits.
+  return bytes.length === 4 + QR_MAC_BYTES && bytes.toString('base64url') === code ? bytes : null;
+}
+
+function withinQrWindow(bytes: Buffer, now: number): boolean {
+  const expiresAt = bytes.readUInt32BE(0) * 1000;
+  return now < expiresAt + QR_GRACE_MS && expiresAt - now <= QR_MAX_AHEAD_MS;
+}
+
+/** Cheap rejection of malformed or stale codes before any database work. */
+export function qrMayBeCurrent(code: string, now = Date.now()): boolean {
+  const bytes = decodeQr(code);
+  return !!bytes && withinQrWindow(bytes, now);
+}
+
+export function verifyQr(code: string, workday: Workday, now = Date.now()): boolean {
+  const bytes = decodeQr(code);
+  if (!bytes) return false;
+  return timingSafeEqual(bytes.subarray(4), qrMac(bytes.subarray(0, 4), workday)) && withinQrWindow(bytes, now);
+}
+
+/** Proof that this browser scanned a valid code while signed out. `id` makes it single use. */
+export interface ScanTicket { workdayId: string; scannedAt: number; id: string }
+function ticketMac(body: string): Buffer { return createHmac('sha256', serverSecret()).update(`centerpro-scan-ticket-v1:${body}`).digest(); }
+
+export function issueScanTicket(workdayId: string, scannedAt: number): string {
+  const ticket: ScanTicket = { workdayId, scannedAt, id: randomBytes(12).toString('base64url') };
+  const body = Buffer.from(JSON.stringify(ticket)).toString('base64url');
+  return `${body}.${ticketMac(body).toString('base64url')}`;
+}
+
+export function readScanTicket(value: string, now = Date.now()): ScanTicket | null {
+  if (value.length > 2048 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value)) return null;
+  const [body, signature] = value.split('.');
+  const actual = Buffer.from(signature, 'base64url'); const expected = ticketMac(body);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+  // Only this server can have signed the body, so its shape is known.
+  const ticket = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as ScanTicket;
+  return ticket.scannedAt <= now && now - ticket.scannedAt < SCAN_TICKET_MS ? ticket : null;
 }

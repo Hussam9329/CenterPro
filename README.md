@@ -55,9 +55,9 @@ The repository contains no supplied real user backup. Do not re-import or reset 
 - Employee profiles, usernames, password resets, role restrictions, activation/deactivation, protected salary overrides and employee photos.
 - Department salary rules, required-day payroll, negative balances, deductions, bonuses, immutable payments, archived snapshots and explicit historical recalculation.
 - One open workday system-wide, per-date uniqueness, employee participation overrides, unresolved attendance review and manual corrections.
-- Server-issued rotating QR, signed expiry/workday state, server-authoritative Baghdad timestamps and duplicate prevention. A dedicated QR Display account can remain signed in on the center iPad and is server-restricted to the attendance display only. No GPS or Wi-Fi restrictions.
+- Server-issued rotating QR link opened by the phone's own camera (see [ATTENDANCE_SCAN.md](docs/ATTENDANCE_SCAN.md)), signed expiry/workday state, server-authoritative Baghdad timestamps and duplicate prevention. A dedicated QR Display account can remain signed in on the center iPad and is server-restricted to the attendance display only. No GPS or Wi-Fi restrictions.
 - Owner-managed per-account permissions for deductions, bonuses and audit review, with separate view/create/edit/delete grants and no department-based audit access.
-- Evaluation seasons/cycles/exams, owner or explicitly delegated count entry on open exams, owner exam-detail editing, frozen archives, and published-only results for correctors without audit-review access.
+- Evaluation seasons/cycles/exams, owner or explicitly delegated count entry on open exams, owner exam-detail editing, frozen archives, and own-results-only access to open drives for correctors without audit-review access (see [OPEN_DRIVE_PRIVACY.md](docs/OPEN_DRIVE_PRIVACY.md)).
 - Append-only server audit events, owner-only complete backup, structured XLSX exports and Arabic print reports.
 - Approved Arabic RTL UI, Latin digits, light/dark selection, responsive layouts, accessible forms, calculator and PWA public offline fallback.
 

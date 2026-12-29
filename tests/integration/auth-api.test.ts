@@ -164,14 +164,14 @@ describe('real PostgreSQL authentication and API boundaries', () => {
     expect(displayState.data).toEqual({ ...createInitialData(), settings: fixture.settings, workdays: [{ id: fixture.workdays[0].id, date: fixture.workdays[0].date, startTime: '00:00', state: 'OPEN', departmentIds: [], overrides: {} }] });
     const qrResponse = await getQr(request('/api/qr', undefined, displayCookie));
     expect(qrResponse.status).toBe(200);
-    const qr = await qrResponse.json() as { token: string };
+    const qr = await qrResponse.json() as { code: string };
     const stored = await loadData(database as unknown as DbExecutor);
     const photoHash = stored.employees[0].photo!.split('/').at(-1)!;
     const blobReads = blobStore.reads;
     expect((await getPhoto(request(`/api/photos/${photoHash}`, undefined, displayCookie), { params: Promise.resolve({ hash: photoHash }) })).status).toBe(404);
     expect(blobStore.reads).toBe(blobReads);
     expect((await getBackup(request('/api/backup', undefined, displayCookie))).status).toBe(403);
-    expect((await checkIn(request('/api/attendance/check-in', { token: qr.token }, displayCookie))).status).toBe(403);
+    expect((await checkIn(request('/api/attendance/check-in', { code: qr.code }, displayCookie))).status).toBe(403);
     expect((await manageQrDisplay(request('/api/auth/qr-display', { revision: displayState.revision, username: 'ESCALATION', password: changedPassword, active: true }, displayCookie))).status).toBe(403);
 
     const forbidden = await mutate(request('/api/mutations', { revision: displayState.revision, changes: [], settings: { centerName: 'Blocked', qrInterval: 45 } }, displayCookie));
@@ -182,7 +182,7 @@ describe('real PostgreSQL authentication and API boundaries', () => {
     expect((await state(owner.cookie)).session?.role).toBe('SUPER_ADMIN');
 
     const employee = await signIn(fixture.employees[0].username);
-    expect((await checkIn(request('/api/attendance/check-in', { token: qr.token }, employee.cookie))).status).toBe(200);
+    expect((await checkIn(request('/api/attendance/check-in', { code: qr.code }, employee.cookie))).status).toBe(200);
     const currentDisplay = await state(displayCookie);
     expect(currentDisplay.data).toEqual(displayState.data);
 
@@ -350,12 +350,12 @@ describe('real PostgreSQL authentication and API boundaries', () => {
     expect((await getQr(request('/api/qr', undefined, employee.cookie))).status).toBe(403);
     const qrResponse = await getQr(request('/api/qr', undefined, owner.cookie)); expect(qrResponse.status).toBe(200);
     const qr = await qrResponse.json(); expect(qr.expiresAt - qr.serverTime).toBeGreaterThanOrEqual(30_000);
-    expect((await checkIn(request('/api/attendance/check-in', { token: 'forged' }, employee.cookie))).status).toBe(400);
-    expect((await checkIn(request('/api/attendance/check-in', { token: qr.token, employeeId: fixture.employees[1].id }, employee.cookie))).status).toBe(400);
-    expect((await checkIn(request('/api/attendance/check-in', { token: qr.token }, owner.cookie))).status).toBe(403);
-    const first = await checkIn(request('/api/attendance/check-in', { token: qr.token }, employee.cookie)); expect(first.status).toBe(200);
+    expect((await checkIn(request('/api/attendance/check-in', { code: 'forged' }, employee.cookie))).status).toBe(400);
+    expect((await checkIn(request('/api/attendance/check-in', { code: qr.code, employeeId: fixture.employees[1].id }, employee.cookie))).status).toBe(400);
+    expect((await checkIn(request('/api/attendance/check-in', { code: qr.code }, owner.cookie))).status).toBe(403);
+    const first = await checkIn(request('/api/attendance/check-in', { code: qr.code }, employee.cookie)); expect(first.status).toBe(200);
     const firstBody = await first.json(); expect(firstBody.duplicate).toBe(false);
-    const repeated = await checkIn(request('/api/attendance/check-in', { token: qr.token }, employee.cookie)); expect(repeated.status).toBe(200); expect(await repeated.json()).toEqual({ ...firstBody, duplicate: true });
+    const repeated = await checkIn(request('/api/attendance/check-in', { code: qr.code }, employee.cookie)); expect(repeated.status).toBe(200); expect(await repeated.json()).toEqual({ ...firstBody, duplicate: true });
     const data = await loadData(database as unknown as DbExecutor); expect(data.attendance).toHaveLength(1); expect(data.attendance[0]).toMatchObject({ employeeId: fixture.employees[0].id, source: 'QR', status: 'PRESENT', checkIn: firstBody.checkIn });
     expect(data.audit).toHaveLength(1); expect((await state(owner.cookie)).revision).toBe(11);
     expect(sessionCookieName()).toBe('__Host-centerpro_session');

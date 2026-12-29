@@ -59,6 +59,19 @@ function ownMonth(period: PayrollMonth, employeeId: string): PayrollMonth {
   return copy;
 }
 
+/** The audit log carries evaluation numbers too. For a corrector it keeps only what the
+ * evaluation page itself may show: archived drives, and their own closed exams. */
+function auditForCorrector(data: DemoData, employeeId: string): DemoData['audit'] {
+  const archivedCycles = new Set(data.evaluationCycles.filter(cycle => cycle.state === 'ARCHIVED').map(cycle => cycle.id));
+  const exams = new Map(data.evaluationExams.map(exam => [exam.id, exam]));
+  return data.audit.filter(entry => {
+    // The second name is how records imported from the old browser version are labelled.
+    if (entry.entity !== 'examEvaluations' && entry.entity !== 'exam-evaluation') return true;
+    const exam = exams.get(String(entry.newValues?.examId ?? entry.oldValues?.examId));
+    return Boolean(exam && (archivedCycles.has(exam.cycleId) || (entry.employeeId === employeeId && exam.state === 'CLOSED')));
+  });
+}
+
 /** Construct authorized data before serialization; client-side hiding is never
  * used as the boundary for private personnel, financial or unpublished data. */
 export function projectData(data: DemoData, actor: DemoSession): DemoData {
@@ -103,13 +116,18 @@ export function projectData(data: DemoData, actor: DemoSession): DemoData {
     ? data.employees.filter(item => item.id !== employee.id)
     : departmentsAdmin || delegatedFinance || can('AUDIT_LOG')
       ? data.employees.filter(item => item.id !== employee.id)
-      : evaluationAllowed ? data.employees.filter(item => item.id !== employee.id && isCorrectionEmployee(data, item)) : [];
+      // Correctors get no colleague list: archived leaderboards already carry the names they need.
+      : auditor ? data.employees.filter(item => item.id !== employee.id && isCorrectionEmployee(data, item)) : [];
   const others = peerEmployees.map(item => employeesAdmin ? employeeProfileView(item) : operationalRoster ? operationalEmployee(item) : descriptor(item));
   const departmentIds = new Set([employee.departmentId, ...others.map(item => item.departmentId)]);
   const ownAttendance = data.attendance.filter(item => item.employeeId === employee.id);
   const ownWorkdayIds = new Set(ownAttendance.map(item => item.workdayId));
   const exams = evaluationAllowed ? data.evaluationExams : [];
   const visibleExamIds = new Set(exams.filter(exam => auditor || exam.state === 'CLOSED').map(exam => exam.id));
+  const archivedCycleIds = new Set(data.evaluationCycles.filter(cycle => cycle.state === 'ARCHIVED').map(cycle => cycle.id));
+  const archivedExamIds = new Set(exams.filter(exam => archivedCycleIds.has(exam.cycleId)).map(exam => exam.id));
+  // Open drive: a corrector receives their own rows only.
+  const visibleEvaluation = (item: DemoData['examEvaluations'][number]) => visibleExamIds.has(item.examId) && (auditor || item.employeeId === employee.id || archivedExamIds.has(item.examId));
   const allDepartments = dashboardReports || employeesAdmin || payrollAdmin || departmentsAdmin || attendanceAdmin;
   const allWorkdays = dashboardReports || payrollAdmin || attendanceAdmin;
   const allAttendance = dashboardReports || payrollAdmin || attendanceAdmin;
@@ -126,13 +144,13 @@ export function projectData(data: DemoData, actor: DemoSession): DemoData {
     bonuses: ((payrollData || delegatedBonuses) ? data.bonuses : data.bonuses.filter(item => item.employeeId === employee.id)).map(privateBonus),
     payments: (payrollData ? data.payments : data.payments.filter(item => item.employeeId === employee.id)).map(privatePayment),
     months: payrollData ? structuredClone(data.months) : (delegatedFinance ? data.months.map(item => ownMonth(item, employee.id)) : data.months.filter(item => item.state === 'OPEN' || Boolean(item.snapshots[employee.id])).map(item => ownMonth(item, employee.id))),
-    audit: can('AUDIT_LOG') ? structuredClone(data.audit) : [],
+    audit: can('AUDIT_LOG') ? structuredClone(corrector && !auditor ? auditForCorrector(data, employee.id) : data.audit) : [],
     settings: { centerName: data.settings.centerName, qrInterval: data.settings.qrInterval },
     evaluationSeasons: evaluationAllowed ? data.evaluationSeasons.map(item => ({ id: item.id, name: item.name, startDate: item.startDate, endDate: item.endDate, state: item.state, openedAt: item.openedAt, openedBy: '', closedAt: item.closedAt, closedBy: '', ...(item.state === 'ARCHIVED' && item.snapshot ? { snapshot: seasonSnapshot(item.snapshot) } : {}) })) : [],
     evaluationCycles: evaluationAllowed ? data.evaluationCycles.map(item => ({ id: item.id, seasonId: item.seasonId, name: item.name, state: item.state, openedAt: item.openedAt, openedBy: '', closedAt: item.closedAt, closedBy: '', ...(item.state === 'ARCHIVED' && item.snapshot ? { snapshot: cycleSnapshot(item.snapshot) } : {}) })) : [],
     evaluationExams: exams.map(item => ({ id: item.id, cycleId: item.cycleId, name: item.name, date: item.date, state: item.state, note: auditor ? item.note : '', createdAt: item.createdAt, createdBy: '', closedAt: item.closedAt, closedBy: '' })),
-    examEvaluations: evaluationAllowed ? data.examEvaluations.filter(item => visibleExamIds.has(item.examId)).map(item => ({ id: item.id, examId: item.examId, employeeId: item.employeeId, papers: item.papers, ...(item.paperBatches ? { paperBatches: item.paperBatches } : {}), ...(auditor && item.errorsBy ? { errorsBy: item.errorsBy } : {}), correctionErrors: item.correctionErrors, behaviorErrors: item.behaviorErrors, note: auditor ? item.note : '', createdAt: item.createdAt, createdBy: '', updatedAt: item.updatedAt, updatedBy: '' })) : [],
+    examEvaluations: evaluationAllowed ? data.examEvaluations.filter(visibleEvaluation).map(item => ({ id: item.id, examId: item.examId, employeeId: item.employeeId, papers: item.papers, ...(item.paperBatches ? { paperBatches: item.paperBatches } : {}), ...(auditor && item.errorsBy ? { errorsBy: item.errorsBy } : {}), correctionErrors: item.correctionErrors, behaviorErrors: item.behaviorErrors, note: auditor ? item.note : '', createdAt: item.createdAt, createdBy: '', updatedAt: item.updatedAt, updatedBy: '' })) : [],
   };
-  if (evaluationAllowed) result.serverEvaluation = { seasons: Object.fromEntries(data.evaluationSeasons.map(season => [season.id, getSeasonLeaderboard(data, season.id, { publishedOnly: !auditor }).map(seasonRow)])) };
+  if (evaluationAllowed) result.serverEvaluation = { seasons: Object.fromEntries(data.evaluationSeasons.map(season => [season.id, getSeasonLeaderboard(data, season.id, auditor ? {} : { archivedOnly: true }).map(seasonRow)])) };
   return result;
 }

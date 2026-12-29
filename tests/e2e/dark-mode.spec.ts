@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { buildEvaluationCycleSnapshot } from '../../src/lib/evaluations';
 import { createPopulatedTestData } from '../fixtures/populated-data';
 import { test, expect, loginAccount, gotoPreview, loginPreview, seedPopulatedPreview } from './helpers/preview';
 
@@ -12,6 +13,13 @@ function darkModeScenario() {
     data.evaluationExams.push({ id, cycleId: 'dark-cycle', name: state === 'CLOSED' ? 'امتحان النتائج المنشورة' : 'امتحان التدقيق الحالي', date: '2026-09-20', note: '', state, createdAt: timestamp, createdBy: 'مدير النظام' });
     data.examEvaluations.push({ id: `result-${id}`, examId: id, employeeId: 'CP-0001', papers: 3300, correctionErrors: 20, behaviorErrors: 0, note: '', createdAt: timestamp, updatedAt: timestamp, createdBy: 'مصطفى عمر كريم', updatedBy: 'مصطفى عمر كريم' });
   }
+  // Correctors see ranks and rankings from archived drives only.
+  const archivedAt = '2026-09-15T16:00:00.000Z';
+  data.evaluationCycles.push({ id: 'archived-drive', seasonId: 'dark-season', name: 'Drive مؤرشف', state: 'OPEN', openedAt: '2026-09-01T09:00:00.000Z', openedBy: 'مدير النظام' });
+  data.evaluationExams.push({ id: 'archived-exam', cycleId: 'archived-drive', name: 'امتحان مؤرشف', date: '2026-09-10', note: '', state: 'CLOSED', createdAt: archivedAt, createdBy: 'مدير النظام' });
+  data.examEvaluations.push({ id: 'archived-result', examId: 'archived-exam', employeeId: 'CP-0001', papers: 700, correctionErrors: 2, behaviorErrors: 0, note: '', createdAt: archivedAt, updatedAt: archivedAt, createdBy: 'مدير النظام', updatedBy: 'مدير النظام' });
+  const drive = data.evaluationCycles.at(-1)!;
+  Object.assign(drive, { snapshot: buildEvaluationCycleSnapshot(data, drive.id), state: 'ARCHIVED', closedAt: archivedAt, closedBy: 'مدير النظام' });
   return data;
 }
 
@@ -147,7 +155,11 @@ for (const [width, height] of [[390, 844], [768, 1024], [1366, 900]]) {
     await expectSeasonRankLayout(page, width, 'ملخص الموسم في رئيسية المصحح', true);
     await scan('رئيسية المصحح والرتبة');
     await gotoPreview(page, '/employee/evaluation');
-    await page.getByLabel('اختيار امتحان التقييم', { exact: true }).selectOption('dark-closed-exam');
+    await expect(page.getByText('ترتيب الدرايف يطلع بعد ما ينسد', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('اختيار امتحان التقييم', { exact: true })).toHaveCount(0);
+    await scan('درايف مفتوح للمصحح');
+    await page.getByLabel('اختيار الـ Drive', { exact: true }).selectOption('archived-drive');
+    await page.getByLabel('اختيار امتحان التقييم', { exact: true }).selectOption('archived-exam');
     await expectSeasonRankLayout(page, width, 'التقييم الموسمي للمصحح', true);
     await scan('التقييم المنشور والرتبة');
     await page.screenshot({ path: testInfo.outputPath('dark-corrector-season.png'), fullPage: true });
