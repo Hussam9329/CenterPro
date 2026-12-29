@@ -385,21 +385,46 @@ test.describe('Attendance preview workflows', () => {
     await page.locator('summary').filter({ hasText: 'تجربة حالات الواجهة' }).click();
     await page.getByLabel('حالة التجربة', { exact: true }).selectOption('EXPIRED');
     await page.getByRole('button', { name: 'تجربة الحالة', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'انتهت صلاحية رمز QR', exact: true })).toBeVisible();
+    const answer = page.getByRole('dialog');
+    await expect(answer).toContainText('الرمز تغيّر');
+    await answer.getByRole('button', { name: 'تمام', exact: true }).click();
     await page.getByLabel('حالة التجربة', { exact: true }).selectOption('NETWORK');
     await page.getByRole('button', { name: 'تجربة الحالة', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'تعذر الاتصال', exact: true })).toBeVisible();
+    await expect(answer).toContainText('النت ضعيف');
+    await answer.getByRole('button', { name: 'تمام', exact: true }).click();
     await page.getByLabel('حالة التجربة', { exact: true }).selectOption('SUCCESS');
     await page.getByRole('button', { name: 'تجربة الحالة', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'تم تسجيل حضورك التجريبي', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'تجربة الحالة', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'تم تسجيل حضورك مسبقاً اليوم', exact: true })).toBeVisible();
+    await expect(answer).toContainText('تم تسجيل حضورك');
+    await expect(answer).toContainText('علي محمد حسن');
+    await answer.getByRole('button', { name: 'تمام', exact: true }).click();
+    await expect(page).toHaveURL(/\/employee$/);
+    await gotoPreview(page, '/c/preview_00000000000000');
+    await expect(answer).toContainText('حضورك مسجل من قبل');
+    await expect(answer).toContainText('02:17:43 PM');
     const records = (await readPreviewData(page)).attendance.filter(record => record.workdayId === 'wd-2026-09-28' && record.employeeId === 'CP-0001');
     expect(records).toHaveLength(1);
     expect(records[0].status).toBe('PRESENT');
     expect(records[0].source).toBe('QR');
     await gotoPreview(page, '/attendance');
     await expect(page).toHaveURL(/\/employee$/);
+  });
+
+  test('marks every unresolved person present after showing exactly who', async ({ page }) => {
+    await login(page);
+    await gotoPreview(page, '/attendance/wd-2026-09-28');
+    const before = (await readPreviewData(page)).attendance.filter(record => record.workdayId === 'wd-2026-09-28');
+    await page.getByRole('button', { name: 'الكل حاضر', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'تسجيل الكل حاضر؟', exact: true });
+    await expect(dialog.getByRole('listitem')).toHaveText(['علي محمد حسن', 'حسين فاضل سالم']);
+    await dialog.getByRole('button', { name: 'سجّل 2 حاضر', exact: true }).click();
+    await expect(page.getByText('تم تسجيل حضور 2 موظف بوقت بدء الدوام.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'الكل حاضر', exact: true })).toBeDisabled();
+    const after = (await readPreviewData(page)).attendance.filter(record => record.workdayId === 'wd-2026-09-28');
+    for (const record of after) {
+      const previous = before.find(item => item.id === record.id)!;
+      if (previous.status === 'UNRESOLVED') expect(record).toMatchObject({ status: 'PRESENT', source: 'MANUAL', latenessSeconds: 0, reason: 'تسجيل سريع بوقت بدء الدوام' });
+      else expect(record).toEqual(previous);
+    }
   });
 
   test('attendance display generates a rotating preview QR without sidebar', async ({ page }) => {

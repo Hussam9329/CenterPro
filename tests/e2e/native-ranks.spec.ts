@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { createTestData } from '../../src/lib/mock-data';
+import { buildEvaluationCycleSnapshot } from '../../src/lib/evaluations';
 import { test, expect, loginAccount, gotoPreview, loginPreview, seedPopulatedPreview } from './helpers/preview';
 
 const ranks = [
@@ -27,6 +28,9 @@ function rankScenario() {
     if (!correctors[index]) data.employees.push(employee);
     data.examEvaluations.push({ id: `asset-evaluation-${index}`, examId: 'asset-exam', employeeId: employee.id, papers: score, correctionErrors: 0, behaviorErrors: 0, note: '', createdAt: timestamp, updatedAt: timestamp, createdBy: 'جعفر علي', updatedBy: 'جعفر علي' });
   });
+  // Correctors get ranks from archived drives only.
+  data.evaluationCycles[0].snapshot = buildEvaluationCycleSnapshot(data, 'asset-cycle');
+  Object.assign(data.evaluationCycles[0], { state: 'ARCHIVED', closedAt: '2026-09-20T16:00:00.000Z', closedBy: 'مدير النظام' });
   return data;
 }
 

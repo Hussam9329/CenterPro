@@ -22,6 +22,11 @@ export function isAuditEmployee(_data: DemoData, employee: Employee): boolean {
   return hasEmployeePermission(employee, 'AUDIT_REVIEW', 'view');
 }
 
+/** Correctors see only their own work in an open drive; whoever audits it needs everyone's. */
+export function seesOpenDriveRankings(data: DemoData, employee: Employee): boolean {
+  return employee.role !== 'EMPLOYEE' || isAuditEmployee(data, employee);
+}
+
 export function getCorrectionEmployees(data: DemoData): Employee[] {
   return data.employees.filter(employee => isCorrectionEmployee(data, employee));
 }

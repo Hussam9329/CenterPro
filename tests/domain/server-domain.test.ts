@@ -295,15 +295,16 @@ describe('evaluation permissions and read projections', () => {
     state.employees[1].notes = 'PRIVATE-EMPLOYEE-NOTE'; state.employees[1].phone = '07912345678';
     state.audit.push({ id: 'private-audit', actor: owner.name, role: 'SUPER_ADMIN', action: 'PRIVATE-AUDIT', entity: 'employee', entityId: 'CP-0002', timestamp: now.toISOString(), oldValues: {}, newValues: {} });
     const projected = projectData(state, actor(state)); const serialized = JSON.stringify(projected);
-    expect(projected.employees.find(item => item.id === 'CP-0002')).toMatchObject({ name: state.employees[1].name, code: 'CP-0002', phone: '', notes: '', fixedSalary: 0 });
+    expect(projected.employees.map(item => item.id)).toEqual(['CP-0001']); expect(serialized).not.toContain('CP-0002'); expect(serialized).not.toContain(state.employees[1].name);
     expect(serialized).not.toContain('PRIVATE-EMPLOYEE-NOTE'); expect(serialized).not.toContain('07912345678'); expect(serialized).not.toContain('PRIVATE-EXAM-NOTE'); expect(serialized).not.toContain('PRIVATE-AUDIT'); expect(serialized).not.toContain('9999');
-    expect(projected.examEvaluations).toEqual([]); expect(getSeasonLeaderboard(projected, 'season')[0].score).toBe(0);
+    expect(projected.examEvaluations).toEqual([]); expect(getSeasonLeaderboard(projected, 'season')).toEqual([]);
     expect(projectData(state, actor(state, 'manager')).audit).toEqual([]); expect(projectData(state, owner).audit).toHaveLength(1);
   });
   it('returns server season aggregates without exposing colleagues attendance dates', () => {
     const state = evaluationState(); state.evaluationExams[0].state = 'CLOSED'; state.examEvaluations.push(evaluation({ employeeId: 'CP-0002' }));
+    Object.assign(state.evaluationCycles[0], { snapshot: buildEvaluationCycleSnapshot(state, 'cycle'), state: 'ARCHIVED', closedAt: now.toISOString() });
     state.workdays.push(day()); state.attendance.push({ id: 'private-attendance', employeeId: 'CP-0002', workdayId: 'day', status: 'PRESENT', checkIn: now.toISOString(), source: 'QR', latenessSeconds: 1063, reason: 'PRIVATE-REASON', updatedAt: now.toISOString() });
-    const expected = getSeasonLeaderboard(state, 'season', { publishedOnly: true });
+    const expected = getSeasonLeaderboard(state, 'season', { archivedOnly: true });
     const projected = projectData(state, actor(state));
     expect(projected.attendance).toEqual([]); expect(JSON.stringify(projected)).not.toContain('PRIVATE-REASON');
     expect(getSeasonLeaderboard(projected, 'season', { publishedOnly: true })).toEqual(expected);

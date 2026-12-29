@@ -1,30 +1,97 @@
+import type { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getOpenWorkday } from '@/lib/attendance';
-import { requireIdentity, stampAuditMetadata, withState } from '@/server/auth';
-import { verifyQr } from '@/server/auth-crypto';
+import { getOpenWorkday, isExpected } from '@/lib/attendance';
+import { SCAN_TICKET_MS } from '@/lib/attendance-link';
+import type { CheckInProblem } from '@/lib/server-contract';
+import { baghdadDate, readSessionToken, stampAuditMetadata, withReadState, withState, type ReadContext, type StateContext } from '@/server/auth';
+import { issueScanTicket, qrMayBeCurrent, readScanTicket, verifyQr } from '@/server/auth-crypto';
 import { bumpRevision, saveData } from '@/server/db/repository';
-import { recordQrAttendance } from '@/server/domain';
-import { ApiError, apiRoute, jsonResponse, readJson } from '@/server/http';
+import { isScanTicketUsed, recordQrAttendance } from '@/server/domain';
+import { apiRoute, jsonResponse, readJson } from '@/server/http';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const schema = z.union([z.strictObject({ code: z.string().min(1).max(64) }), z.strictObject({ resume: z.literal(true) })]);
+type Input = z.infer<typeof schema>;
+
+const PROBLEMS: Record<CheckInProblem, [status: number, message: string]> = {
+  LOGIN_REQUIRED: [401, 'سجّل دخولك حتى يكتمل تسجيل حضورك.'],
+  EXPIRED: [400, 'الرمز تغيّر، وجّه الكاميرا على الشاشة مرة ثانية.'],
+  NO_OPEN_DAY: [400, 'ماكو يوم حضور مفتوح هسه. راجع الإدارة.'],
+  ARCHIVED_MONTH: [400, 'هذا الشهر مؤرشف وما يقبل تسجيل حضور. راجع الإدارة.'],
+  EXEMPT: [400, 'أنت مستثنى من دوام اليوم، ما تحتاج تسجل حضور.'],
+  NOT_EMPLOYEE: [403, 'هذا حساب إدارة. تسجيل الحضور من حساب الموظف فقط.'],
+};
+
+/** `ticket`: undefined keeps the cookie, null clears it, a string stores a new one. */
+interface Outcome { status: number; body: unknown; ticket?: string | null }
+function problem(code: CheckInProblem, ticket?: string | null): Outcome {
+  const [status, error] = PROBLEMS[code];
+  return { status, body: { error, code }, ticket };
+}
+
+// Only this route ever needs the ticket, so no other request carries it.
+const TICKET_COOKIE = 'centerpro_scan';
+const TICKET_PATH = '/api/attendance/check-in';
+function ticketFrom(request: Request, now: Date) {
+  const value = request.headers.get('cookie')?.split(';').map(part => part.trim()).find(part => part.startsWith(`${TICKET_COOKIE}=`))?.slice(TICKET_COOKIE.length + 1);
+  return value ? readScanTicket(value, now.getTime()) : null;
+}
+function setTicket(response: NextResponse, value: string | null) {
+  response.cookies.set(TICKET_COOKIE, value ?? '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: TICKET_PATH, maxAge: value ? SCAN_TICKET_MS / 1000 : 0 });
+}
+
+type DayContext = Pick<ReadContext<'workdays' | 'months'>, 'data' | 'now'>;
+function openDayAt(context: DayContext, at: Date) {
+  const day = getOpenWorkday(context.data.workdays);
+  return day?.date === baghdadDate(at) ? day : undefined;
+}
+const monthClosed = (context: DayContext, date: string) => context.data.months.some(month => month.month === date.slice(0, 7) && month.state !== 'OPEN');
+
+/** Signed out: nothing is recorded. A valid scan is remembered so signing in completes it. */
+function signedOut(request: Request, input: Input, context: DayContext): Outcome {
+  if ('resume' in input) return ticketFrom(request, context.now) ? problem('LOGIN_REQUIRED') : problem('EXPIRED', null);
+  const day = openDayAt(context, context.now);
+  if (!day) return problem('NO_OPEN_DAY');
+  if (!verifyQr(input.code, day, context.now.getTime())) return problem('EXPIRED');
+  if (monthClosed(context, day.date)) return problem('ARCHIVED_MONTH');
+  return problem('LOGIN_REQUIRED', issueScanTicket(day.id, context.now.getTime()));
+}
+
+async function signedIn(request: Request, input: Input, context: StateContext): Promise<Outcome> {
+  const { data, now } = context; const actor = context.identity!.actor;
+  if (actor.role !== 'EMPLOYEE' || !actor.employeeId) return problem('NOT_EMPLOYEE', null);
+  const ticket = 'resume' in input ? ticketFrom(request, now) : null;
+  const day = openDayAt(context, ticket ? new Date(ticket.scannedAt) : now);
+  if (!day) return problem('NO_OPEN_DAY', null);
+  const previous = data.attendance.find(row => row.workdayId === day.id && row.employeeId === actor.employeeId);
+  // Checked before the code: reopening an old tab should reassure, not report an expired code.
+  if (previous?.status === 'PRESENT' && previous.checkIn) return { status: 200, body: { checkIn: previous.checkIn, duplicate: true, name: actor.name }, ticket: null };
+  const accepted = 'code' in input ? verifyQr(input.code, day, now.getTime()) : ticket?.workdayId === day.id && !isScanTicketUsed(data, ticket.id);
+  if (!accepted) return problem('EXPIRED', null);
+  if (monthClosed(context, day.date)) return problem('ARCHIVED_MONTH', null);
+  const employee = data.employees.find(row => row.id === actor.employeeId);
+  if (!employee || !isExpected(employee, day) || previous?.status === 'EXEMPT') return problem('EXEMPT', null);
+  const after = recordQrAttendance(data, actor, day.id, now, ticket ? { at: new Date(ticket.scannedAt), ticketId: ticket.id } : undefined);
+  stampAuditMetadata(request, data, after);
+  await saveData(context.tx, data, after);
+  await bumpRevision(context.tx);
+  const record = after.attendance.find(row => row.workdayId === day.id && row.employeeId === actor.employeeId)!;
+  return { status: 200, body: { checkIn: record.checkIn, duplicate: false, name: actor.name }, ticket: null };
+}
+
+/** The only way to record self check-in. Opening the scanned link (GET /c/…) records nothing. */
 export async function POST(request: Request) {
   return apiRoute(async () => {
-    const input = await readJson(request, z.strictObject({ token: z.string().min(1).max(2048) }), 4096);
-    return jsonResponse(await withState(request, async context => {
-      const identity = requireIdentity(context);
-      if (identity.actor.role !== 'EMPLOYEE' || !identity.actor.employeeId) throw new ApiError(403, 'تسجيل الحضور متاح من حساب الموظف نفسه فقط.');
-      const workday = getOpenWorkday(context.data.workdays);
-      if (!workday || !verifyQr(input.token, workday, context.now.getTime())) throw new ApiError(400, 'رمز الحضور غير صالح أو انتهت صلاحيته. امسح الرمز الحالي.');
-      const previous = context.data.attendance.find(row => row.workdayId === workday.id && row.employeeId === identity.actor.employeeId);
-      let after;
-      try { after = recordQrAttendance(context.data, identity.actor, workday.id, context.now); }
-      catch (error) { throw new ApiError(400, error instanceof Error ? error.message : 'تعذر تسجيل الحضور.'); }
-      const record = after.attendance.find(row => row.workdayId === workday.id && row.employeeId === identity.actor.employeeId);
-      if (!record?.checkIn) throw new ApiError(400, previous?.status === 'PRESENT' ? 'حضورك مسجل مسبقاً لهذا اليوم.' : 'تعذر تسجيل الحضور.');
-      const duplicate = previous?.status === 'PRESENT';
-      if (!duplicate) { stampAuditMetadata(request, context.data, after); await saveData(context.tx, context.data, after); await bumpRevision(context.tx); }
-      return { checkIn: record.checkIn, duplicate };
-    }));
+    const input = await readJson(request, schema, 1024);
+    let outcome: Outcome;
+    if (readSessionToken(request)) {
+      outcome = await withState(request, context => context.identity ? signedIn(request, input, context) : Promise.resolve(signedOut(request, input, context)));
+    } else if ('code' in input && !qrMayBeCurrent(input.code)) outcome = problem('EXPIRED');
+    else outcome = await withReadState(request, ['workdays', 'months'], async context => signedOut(request, input, context));
+    const response = jsonResponse(outcome.body, outcome.status);
+    if (outcome.ticket !== undefined) setTicket(response, outcome.ticket);
+    return response;
   });
 }

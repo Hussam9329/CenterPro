@@ -95,19 +95,27 @@ export function applyAttendanceChanges(context: MutationContext) {
   }
 }
 
-/** The QR route must verify its signed, expiring token BEFORE calling this
- * helper. Generic mutation requests can never call the employee check-in path. */
-export function recordQrAttendance(before: DemoData, actor: DemoSession, workdayId: string, now: Date): DemoData {
+export function isScanTicketUsed(data: DemoData, ticketId: string): boolean {
+  return data.audit.some(entry => entry.entity === 'attendance' && entry.newValues?.scanTicketId === ticketId);
+}
+
+/** The QR route must verify its signed, expiring code (or scan ticket) BEFORE calling this
+ * helper. Generic mutation requests can never call the employee check-in path.
+ * `scan` is given when the person scanned while signed out: the record keeps the original
+ * scan time and the audit entry keeps the ticket id, which makes the ticket single use. */
+export function recordQrAttendance(before: DemoData, actor: DemoSession, workdayId: string, now: Date, scan?: { at: Date; ticketId: string }): DemoData {
   assertActor(before, actor); if (actor.role !== 'EMPLOYEE' || !actor.employeeId) fail('التسجيل متاح لحساب الموظف النشط فقط.');
+  const checkIn = (scan?.at ?? now).toISOString();
   const employee = before.employees.find(item => item.id === actor.employeeId)!; const day = before.workdays.find(item => item.id === workdayId);
-  if (!day || day.state !== 'OPEN' || day.date !== baghdadDate(now)) fail('لا يوجد يوم حضور مفتوح لهذا التاريخ.');
+  if (!day || day.state !== 'OPEN' || day.date !== baghdadDate(new Date(checkIn))) fail('لا يوجد يوم حضور مفتوح لهذا التاريخ.');
   if (before.months.some(item => item.month === day.date.slice(0, 7) && item.state !== 'OPEN')) fail('الشهر محمي ولا يقبل تسجيل الحضور الذاتي.');
   const previous = before.attendance.find(item => item.employeeId === employee.id && item.workdayId === day.id);
   if (!isExpected(employee, day) || previous?.status === 'EXEMPT') fail('أنت مستثنى من دوام هذا اليوم.');
   if (previous?.status === 'PRESENT') return structuredClone(before);
+  if (scan && isScanTicketUsed(before, scan.ticketId)) fail('تم استخدام هذا المسح مسبقاً.');
   const after = structuredClone(before); delete after.serverEvaluation;
-  const record: AttendanceRecord = { id: previous?.id ?? randomUUID(), employeeId: employee.id, workdayId: day.id, status: 'PRESENT', checkIn: now.toISOString(), latenessSeconds: getLatenessSeconds(now.toISOString(), day.date, day.startTime), source: 'QR', reason: '', updatedAt: now.toISOString() };
+  const record: AttendanceRecord = { id: previous?.id ?? randomUUID(), employeeId: employee.id, workdayId: day.id, status: 'PRESENT', checkIn, latenessSeconds: getLatenessSeconds(checkIn, day.date, day.startTime), source: 'QR', reason: '', updatedAt: now.toISOString() };
   put(after, 'attendance', record as unknown as RecordValue); validateState(after);
-  audit(after, actor, now, 'تسجيل حضور QR', 'attendance', record.id, previous ?? {}, record, employee.id);
+  audit(after, actor, now, 'تسجيل حضور QR', 'attendance', record.id, previous ?? {}, { ...record, ...(scan ? { scanTicketId: scan.ticketId } : {}) }, employee.id);
   return after;
 }

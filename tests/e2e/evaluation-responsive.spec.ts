@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page, TestInfo } from '@playwright/test';
+import { buildEvaluationCycleSnapshot } from '../../src/lib/evaluations';
 import { createTestData } from '../../src/lib/mock-data';
 import type { DemoData } from '../../src/lib/types';
 import { test, expect, loginAccount, gotoPreview, loginPreview, readPreviewData, seedPopulatedPreview } from './helpers/preview';
@@ -38,6 +39,13 @@ function createEvaluationFixture(): DemoData {
       createdBy: 'جعفر علي', createdAt: timestamp, updatedBy: 'جعفر علي', updatedAt: timestamp,
     });
   });
+  // Correctors see ranks and rankings from archived drives only.
+  const archivedAt = '2026-09-15T16:00:00.000Z';
+  fixture.evaluationCycles.push({ id: 'archived-drive', seasonId: 'responsive-season', name: 'Drive مؤرشف', state: 'OPEN', openedAt: '2026-09-01T09:00:00.000Z', openedBy: 'مدير النظام' });
+  fixture.evaluationExams.push({ id: 'archived-exam', cycleId: 'archived-drive', name: 'امتحان مؤرشف', date: '2026-09-10', note: '', state: 'CLOSED', createdAt: archivedAt, createdBy: 'مدير النظام' });
+  fixture.examEvaluations.push({ id: 'archived-result', examId: 'archived-exam', employeeId: correctorId, papers: 700, correctionErrors: 2, behaviorErrors: 0, note: '', createdAt: archivedAt, updatedAt: archivedAt, createdBy: 'مدير النظام', updatedBy: 'مدير النظام' });
+  const drive = fixture.evaluationCycles.at(-1)!;
+  Object.assign(drive, { snapshot: buildEvaluationCycleSnapshot(fixture, drive.id), state: 'ARCHIVED', closedAt: archivedAt, closedBy: 'مدير النظام' });
   return fixture;
 }
 
@@ -259,7 +267,11 @@ for (const [width, height] of sizes) {
     await expectRankAssets(page.getByRole('region', { name: 'ملخص تقييم الموسم', exact: true }), true);
     await expectEvaluationLayout(page, width, 'تقييم المصحح');
     await expect(page.getByLabel('اختيار الـ Drive', { exact: true })).toBeVisible();
+    await expect(page.getByText('ترتيب الدرايف يطلع بعد ما ينسد', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('اختيار امتحان التقييم', { exact: true })).toHaveCount(0);
+    await page.getByLabel('اختيار الـ Drive', { exact: true }).selectOption('archived-drive');
     await expect(page.getByLabel('اختيار امتحان التقييم', { exact: true })).toBeVisible();
+    await expectEvaluationLayout(page, width, 'Drive مؤرشف للمصحح');
     await expect(page.getByRole('button', { name: 'زيادة أخطاء التصحيح', exact: true })).toHaveCount(0);
     await screenshot(page, testInfo, `${width}-corrector-evaluation`);
     expect(errors).toEqual([]);
@@ -303,6 +315,10 @@ for (const [width, height] of [[390, 844], [1366, 768]]) {
     await loginPreview(page, 'موظف');
     await gotoPreview(page, '/employee/evaluation');
     await expect(page.locator('main h1')).toHaveText('التقييمات');
+    await expect(page.getByText('ترتيب الدرايف يطلع بعد ما ينسد', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('اختيار امتحان التقييم', { exact: true })).toHaveCount(0);
+    await scan('درايف مفتوح للمصحح');
+    await page.getByLabel('اختيار الـ Drive', { exact: true }).selectOption('archived-drive');
     await expect(page.getByLabel('اختيار امتحان التقييم', { exact: true })).toBeVisible();
     await scan('تقييم المصحح');
     expect(violations).toEqual([]);

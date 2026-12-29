@@ -2,12 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { useDemo } from '@/components/demo-provider';
-import { getCycleLeaderboard, getExamLeaderboard, getExamEvaluation, getLatestEvaluationSeason, getRankProgress, getSeasonLeaderboard, isCorrectionEmployee } from '@/lib/evaluations';
+import { getCycleLeaderboard, getExamLeaderboard, getExamEvaluation, getLatestEvaluationSeason, getRankProgress, getSeasonLeaderboard, isCorrectionEmployee, seesOpenDriveRankings } from '@/lib/evaluations';
 
 /** Keeps selection fallbacks and publication boundaries together. */
 export function useEmployeeEvaluation() {
   const { data, session } = useDemo();
   const employee = data.employees.find(item => item.id === session?.employeeId);
+  // The server already withholds these numbers; this keeps the page from drawing empty rankings.
+  const archivedOnly = Boolean(employee && !seesOpenDriveRankings(data, employee));
   const latestSeason = getLatestEvaluationSeason(data);
   const seasons = useMemo(() => [...data.evaluationSeasons].sort((a, b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN') || (b.closedAt || b.openedAt).localeCompare(a.closedAt || a.openedAt)), [data.evaluationSeasons]);
   const hasLegacyCycles = data.evaluationCycles.some(item => !item.seasonId);
@@ -28,7 +30,7 @@ export function useEmployeeEvaluation() {
   const effectiveExamId = examOptions.some(item => item.id === examId) ? examId : examOptions[0]?.id || '';
   const selectedExam = examOptions.find(item => item.id === effectiveExamId);
   const examRows = !cycle || !effectiveExamId || selectedExam?.state === 'OPEN' ? [] : cycle.state === 'ARCHIVED' ? snapshotExams.find(exam => exam.id === effectiveExamId)?.rows || [] : getExamLeaderboard(data, effectiveExamId, { publishedOnly: true });
-  const seasonRows = season ? getSeasonLeaderboard(data, season.id, { publishedOnly: true }) : [];
+  const seasonRows = season ? getSeasonLeaderboard(data, season.id, { publishedOnly: true, archivedOnly }) : [];
   const ownSeason = seasonRows.find(row => row.employeeId === employee?.id);
   const seasonRank = getRankProgress(ownSeason?.score ?? 0);
 
@@ -56,5 +58,8 @@ export function useEmployeeEvaluation() {
     cycles, cycle, setCycleId, currentRows, own, rank,
     examOptions, effectiveExamId, selectedExam, examRows, ownExamItems, setExamId,
     seasonRows, ownSeason, seasonRank, seasonPosition,
+    seasonPending: archivedOnly && !seasonRows.length,
+    ownSeasonHidden: archivedOnly && !ownSeason,
+    driveRankingHidden: archivedOnly && cycle?.state === 'OPEN',
   };
 }

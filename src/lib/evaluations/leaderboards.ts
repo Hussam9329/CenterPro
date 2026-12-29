@@ -45,8 +45,7 @@ export function getCycleLeaderboard(data: DemoData, cycleId: string, options: { 
   return sortLeaderboard(employees.map(employee => rowForEmployee(employee, data.examEvaluations.filter(item => examIds.has(item.examId) && item.employeeId === employee.id))));
 }
 
-function attendanceDaysForSeason(data: DemoData, employeeId: string, season: EvaluationSeason): number {
-  const lastDate = season.endDate ?? '9999-12-31';
+function attendanceDaysForSeason(data: DemoData, employeeId: string, season: EvaluationSeason, lastDate = season.endDate ?? '9999-12-31'): number {
   const workdayDates = new Map(data.workdays.map(item => [item.id, item.date]));
   const dates = new Set(
     data.attendance
@@ -57,12 +56,17 @@ function attendanceDaysForSeason(data: DemoData, employeeId: string, season: Eva
   return dates.size;
 }
 
+/** Baghdad is UTC+03:00 all year. */
+const baghdadDay = (iso: string) => new Date(Date.parse(iso) + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 function cycleRowsForSeason(data: DemoData, cycle: EvaluationCycle, publishedOnly: boolean): EvaluationLeaderboardRow[] {
   if (cycle.state === 'ARCHIVED') return structuredClone(cycle.snapshot?.rows ?? []);
   return getCycleLeaderboard(data, cycle.id, { publishedOnly });
 }
 
-export function getSeasonLeaderboard(data: DemoData, seasonId: string, options: { publishedOnly?: boolean } = {}): SeasonLeaderboardRow[] {
+/** `archivedOnly` is what correctors see: the season as of its last archived drive, with no
+ * trace of the open one (its people, numbers or attendance days). Empty until one is archived. */
+export function getSeasonLeaderboard(data: DemoData, seasonId: string, options: { publishedOnly?: boolean; archivedOnly?: boolean } = {}): SeasonLeaderboardRow[] {
   // The server provides the authorized aggregate without exposing colleagues'
   // private attendance records to the employee browser.
   if (data.serverEvaluation?.seasons[seasonId]) return structuredClone(data.serverEvaluation.seasons[seasonId]);
@@ -70,9 +74,13 @@ export function getSeasonLeaderboard(data: DemoData, seasonId: string, options: 
   if (!season) return [];
   if (season.state === 'ARCHIVED') return structuredClone(season.snapshot?.rows ?? []);
   const publishedOnly = Boolean(options.publishedOnly);
-  const cycles = data.evaluationCycles.filter(item => item.seasonId === season.id);
+  const archivedOnly = Boolean(options.archivedOnly);
+  const cycles = data.evaluationCycles.filter(item => item.seasonId === season.id && (!archivedOnly || item.state === 'ARCHIVED'));
+  if (archivedOnly && !cycles.length) return [];
+  const lastClosing = archivedOnly ? cycles.map(cycle => cycle.closedAt ?? '').sort().at(-1) : undefined;
+  const lastDate = lastClosing ? baghdadDay(lastClosing) : undefined;
   const cycleRows = cycles.map(cycle => cycleRowsForSeason(data, cycle, publishedOnly));
-  const identities = new Map(getCorrectionEmployees(data).map(employee => [employee.id, { employeeId: employee.id, employeeName: employee.name, employeeCode: employee.code }]));
+  const identities = new Map((archivedOnly ? [] : getCorrectionEmployees(data)).map(employee => [employee.id, { employeeId: employee.id, employeeName: employee.name, employeeCode: employee.code }]));
   // Archived contributions remain part of their season even if the employee has
   // since left, moved departments, or disappeared from the current directory.
   for (const rows of cycleRows) {
@@ -95,7 +103,7 @@ export function getSeasonLeaderboard(data: DemoData, seasonId: string, options: 
       examsEvaluated += row.examsEvaluated;
       if (row.examsEvaluated > 0) cyclesEvaluated += 1;
     }
-    const attendanceDays = attendanceDaysForSeason(data, employee.employeeId, season);
+    const attendanceDays = attendanceDaysForSeason(data, employee.employeeId, season, lastDate);
     return {
       ...employee,
       papers,

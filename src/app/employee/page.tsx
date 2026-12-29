@@ -5,13 +5,14 @@ import { ArrowLeft, CalendarCheck, CircleDollarSign, Clock3, Gift, QrCode, Recei
 import { Avatar, Badge, Card, EmptyState, PageHeader, Skeleton, StatCard } from '@/components/ui';
 import { AttendanceGauge } from '@/components/dashboard/charts';
 import { RankBadge } from '@/components/evaluations/rank-badge';
+import { SeasonPending } from '@/components/evaluations/season-pending';
 import { TodoHomeCard } from '@/components/todos/todo-home-card';
 import styles from '@/components/evaluations/evaluations.module.css';
 import { useDemo } from '@/components/demo-provider';
 import { getEmployeePayroll } from '@/lib/payroll';
 import { getOpenWorkday, isExpected, statusLabel } from '@/lib/attendance';
 import { date, money, monthLabel, time } from '@/lib/format';
-import { formatAccuracy, formatAveragePapers, getLatestEvaluationSeason, getRankProgress, getSeasonLeaderboard, isCorrectionEmployee } from '@/lib/evaluations';
+import { formatAccuracy, formatAveragePapers, getLatestEvaluationSeason, getRankProgress, getSeasonLeaderboard, isCorrectionEmployee, seesOpenDriveRankings } from '@/lib/evaluations';
 
 export default function EmployeeHomePage() {
   const { data, session, ready, today: currentDate, month: currentMonth } = useDemo();
@@ -26,7 +27,8 @@ export default function EmployeeHomePage() {
   const registered = todayAttendance?.status === 'PRESENT';
   const department = data.departments.find(item => item.id === employee.departmentId);
   const season = isCorrectionEmployee(data, employee) ? getLatestEvaluationSeason(data) : undefined;
-  const seasonRows = season ? getSeasonLeaderboard(data, season.id, { publishedOnly: true }) : [];
+  const archivedOnly = !seesOpenDriveRankings(data, employee);
+  const seasonRows = season ? getSeasonLeaderboard(data, season.id, { publishedOnly: true, archivedOnly }) : [];
   const seasonRow = seasonRows.find(row => row.employeeId === employee.id);
   const seasonPosition = seasonRows.findIndex(row => row.employeeId === employee.id) + 1;
   const rankProgress = getRankProgress(seasonRow?.score ?? 0);
@@ -37,6 +39,7 @@ export default function EmployeeHomePage() {
   ].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
   return <div className="page-stack">
     <PageHeader title={`مرحباً بك، ${employee.name.split(' ')[0]}`} actions={<Badge tone="brand">{monthLabel(currentMonth)}</Badge>} />
+    {season && archivedOnly && !seasonRows.length && <Card title={season.name} action={<Link href="/employee/evaluation" className="button-link">عرض التقييمات <ArrowLeft size={16}/></Link>}><SeasonPending/></Card>}
     {season && seasonRow && <section className={styles.employeeSeasonCard} aria-label="ملخص تقييم الموسم">
       <RankBadge score={seasonRow?.score ?? 0} size="lg" animated showLabel={false}/>
       <div className={styles.employeeSeasonMain}><span className="eyebrow">{season.name}</span><h2 dir="ltr">{rankProgress.rank.name}</h2><strong className={styles.seasonPoints} dir="ltr">{seasonRow?.score ?? 0} pts</strong>{rankProgress.rank.next !== null ? <><div className={styles.rankProgress} role="progressbar" aria-label="التقدم إلى الرتبة التالية" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rankProgress.progress} aria-valuetext={`متبقي ${rankProgress.pointsToNext} نقطة`}><span style={{ width:`${rankProgress.progress}%` }}/></div><small>متبقي <bdi dir="ltr">{rankProgress.pointsToNext}</bdi> نقطة إلى {getRankProgress(rankProgress.rank.next).rank.name}</small></> : <small>أعلى رتبة موسمية</small>}</div>

@@ -69,3 +69,7 @@ export function diffData(before: DemoData, after: DemoData, revision: number, au
   }
   return { revision, changes, ...(JSON.stringify(before.settings) !== JSON.stringify(after.settings) ? { settings: after.settings } : {}), ...(audit ? { audit } : {}), ...options };
 }
+
+/** POST /api/attendance/check-in: success body, and the `code` beside `error` on refusals. */
+export interface CheckInRecorded { checkIn: string; duplicate: boolean; name: string }
+export type CheckInProblem = 'LOGIN_REQUIRED' | 'EXPIRED' | 'NO_OPEN_DAY' | 'ARCHIVED_MONTH' | 'EXEMPT' | 'NOT_EMPLOYEE';
