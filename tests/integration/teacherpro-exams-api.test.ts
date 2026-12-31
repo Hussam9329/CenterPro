@@ -103,18 +103,26 @@ describe('exams added from TeacherPro', () => {
     expect((await loadData(db())).evaluationExams[0].name).toBe('اسم المدير');
   }, 60_000);
 
-  it('does not open the database when nothing is new, except once an hour', async () => {
-    await openCycle(); holder.opened = 0;
-    vi.setSystemTime(new Date('2027-01-02T16:30:00.000Z'));
-    expect(await changed()).toBe(0); expect(holder.opened).toBe(0);
-    vi.setSystemTime(new Date('2027-01-02T17:00:20.000Z'));
-    expect(await changed()).toBe(1);
+  it('is scheduled for Thursday and Sunday at 3 PM in Baghdad only', async () => {
+    const { crons } = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
+    expect(crons).toEqual([{ path: '/api/cron/teacherpro-exams', schedule: '0 12 * * 0,4' }]);
+  });
+
+  it('adds every exam opened since the last run, and tries again after a short outage', async () => {
+    await openCycle();
+    vi.setSystemTime(new Date('2027-01-07T12:00:20.000Z'));
+    exams = [exam(), exam({ id: 'cmtest2', name: 'الفصل الخامس - الامتحان الاول (ص)' }), exam({ id: 'cmtest3', name: 'الفصل الثالث - الامتحان التاسع (ش)', date: '2027-01-06', openedAt: '2027-01-06T13:00:00.000Z' })];
+    upstream.mockImplementationOnce(async () => new Response('x', { status: 503 }));
+    vi.spyOn(globalThis, 'setTimeout').mockImplementationOnce(((callback: () => void) => { queueMicrotask(callback); return 0; }) as never);
+    expect(await changed()).toBe(3);
+    expect(upstream).toHaveBeenCalledTimes(2);
   }, 60_000);
 
   it('changes nothing when TeacherPro is down, not set up or sends something else', async () => {
     await openCycle(); holder.opened = 0;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => { queueMicrotask(callback); return 0; }) as never);
     for (const answer of [() => new Response('x', { status: 500 }), () => Response.json({ ok: true, exams: [exam({ date: '2027-02-31' })] }), () => { throw new Error('network'); }]) {
-      upstream.mockImplementationOnce(async () => answer());
+      upstream.mockImplementation(async () => answer());
       const response = await run();
       expect(response.status).toBe(502);
       expect(await response.text()).not.toContain(TOKEN);
