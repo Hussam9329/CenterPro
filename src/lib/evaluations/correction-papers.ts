@@ -10,7 +10,7 @@ function plainArabic(value: string): string {
   return value.normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
 }
-function examKey(name: string): string { return plainArabic(name).replace(/ /g, ''); }
+export function examKey(name: string): string { return plainArabic(name).replace(/ /g, ''); }
 function nameParts(name: string): string[] {
   // «عبد الرزاق» and «عبدالرزاق» are the same name.
   return plainArabic(name).replace(/(^| )عبد (?=\S)/g, '$1عبد').split(' ').filter(Boolean);
